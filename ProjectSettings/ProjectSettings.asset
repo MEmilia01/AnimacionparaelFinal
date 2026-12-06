@@ -12,7 +12,7 @@ PlayerSettings:
   targetDevice: 2
   useOnDemandResources: 0
   accelerometerFrequency: 60
-  companyName: DefaultCompany
+  companyName: Emi
   productName: AnimacionprFinal
   defaultCursor: {fileID: 0}
   cursorHotspot: {x: 0, y: 0}
@@ -926,7 +926,7 @@ PlayerSettings:
   qnxGraphicConfPath: 
   apiCompatibilityLevel: 6
   captureStartupLogs: {}
-  activeInputHandler: 1
+  activeInputHandler: 2
   windowsGamepadBackendHint: 0
   cloudProjectId: 922aa962-44f8-4dcd-bb75-6999d432e634
   framebufferDepthMemorylessMode: 0
