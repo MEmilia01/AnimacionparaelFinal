@@ -1,6 +1,5 @@
 using System;
 using UnityEngine;
-using UnityEngine.Playables;
 
 /// <summary>
 /// Movimiento del personaje con CharacterController:
@@ -10,6 +9,7 @@ using UnityEngine.Playables;
 /// </summary>
 [RequireComponent(typeof(CharacterController))]
 [RequireComponent(typeof(PlayerStateMachine))]
+[RequireComponent(typeof(PlayerInputReader))]
 public class PlayerController : MonoBehaviour
 {
     [Header("Movimiento (m/s)")]
@@ -63,6 +63,7 @@ public class PlayerController : MonoBehaviour
 
     private CharacterController controller;
     private PlayerStateMachine state;
+    private PlayerInputReader input;
 
     private Vector3 horizontalVelocity;
     private float verticalVelocity;
@@ -80,6 +81,7 @@ public class PlayerController : MonoBehaviour
     {
         controller = GetComponent<CharacterController>();
         state = GetComponent<PlayerStateMachine>();
+        input = GetComponent<PlayerInputReader>();
         verticalVelocity = groundedStickForce;
     }
 
@@ -114,15 +116,14 @@ public class PlayerController : MonoBehaviour
         RealHorizontalSpeed = new Vector3(v.x, 0f, v.z).magnitude;
     }
 
-    // ---------- Entrada (provisional: después la sustituirás por PlayerInput) ----------
+    // ---------- Entrada (la lee PlayerInputReader) ----------
 
     private void ReadInput()
     {
-        moveInput = new Vector2(Input.GetAxisRaw("Horizontal"), Input.GetAxisRaw("Vertical"));
-        moveInput = Vector2.ClampMagnitude(moveInput, 1f);
-        runHeld = Input.GetKey(KeyCode.LeftShift);
-        jumpPressed = Input.GetButtonDown("Jump");
-        jumpHeld = Input.GetButton("Jump");
+        moveInput = input.Move;
+        runHeld = input.RunHeld;
+        jumpPressed = input.JumpPressed;
+        jumpHeld = input.JumpHeld;
     }
 
     // ---------- Salto ----------
@@ -258,6 +259,8 @@ public class PlayerController : MonoBehaviour
         jumpPressed = false;
         jumpHeld = false;
         RealHorizontalSpeed = 0f;
+
+        if (input != null) input.ClearInput();
     }
 
     /// <summary>Activa/desactiva el CharacterController limpiando el movimiento.</summary>
