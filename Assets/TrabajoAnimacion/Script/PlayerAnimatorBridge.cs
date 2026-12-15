@@ -1,20 +1,7 @@
 using System.Collections.Generic;
 using UnityEngine;
 
-/// <summary>
-/// Traduce el estado del personaje a parámetros del Animator.
-/// Es el ÚNICO script que escribe parámetros del Animator: el resto de scripts
-/// (cornisa, tablet, ragdoll...) llaman a los métodos públicos de aquí.
-///
-/// Parámetros del Animator Controller:
-///   Locomoción: Speed (float), IsGrounded (bool), VerticalVelocity (float), Jump (trigger)
-///   Cornisa:    IsHanging (bool), ShimmyX (float), Climb (trigger)
-///   Tablet:     PickUp (trigger), IsReading (bool)
-///
-/// Capa extra (tablet): una layer llamada "UpperBody" con un Avatar Mask de tren superior.
-///
-/// Si falta algún parámetro nuevo, avisa UNA vez por consola y sigue funcionando.
-/// </summary>
+
 [RequireComponent(typeof(PlayerController))]
 [RequireComponent(typeof(PlayerStateMachine))]
 public class PlayerAnimatorBridge : MonoBehaviour
@@ -33,18 +20,15 @@ public class PlayerAnimatorBridge : MonoBehaviour
     [Tooltip("Nombre de la layer del tren superior (la de la tablet).")]
     [SerializeField] private string upperBodyLayerName = "UpperBody";
 
-    // Locomoción
     private static readonly int SpeedHash = Animator.StringToHash("Speed");
     private static readonly int IsGroundedHash = Animator.StringToHash("IsGrounded");
     private static readonly int VerticalVelocityHash = Animator.StringToHash("VerticalVelocity");
     private static readonly int JumpHash = Animator.StringToHash("Jump");
 
-    // Cornisa
     private static readonly int IsHangingHash = Animator.StringToHash("IsHanging");
     private static readonly int ShimmyXHash = Animator.StringToHash("ShimmyX");
     private static readonly int ClimbHash = Animator.StringToHash("Climb");
 
-    // Tablet
     private static readonly int PickUpHash = Animator.StringToHash("PickUp");
     private static readonly int IsReadingHash = Animator.StringToHash("IsReading");
 
@@ -59,6 +43,9 @@ public class PlayerAnimatorBridge : MonoBehaviour
 
     public Animator Animator => animator;
 
+    public float CurrentShimmy =>
+        animator != null && availableParams.Contains(ShimmyXHash) ? animator.GetFloat(ShimmyXHash) : 0f;
+
     private void Awake()
     {
         controller = GetComponent<PlayerController>();
@@ -67,7 +54,6 @@ public class PlayerAnimatorBridge : MonoBehaviour
         if (animator == null)
             animator = GetComponentInChildren<Animator>();
 
-        // El movimiento lo hace el CharacterController, no las animaciones.
         animator.applyRootMotion = false;
 
         if (animator.runtimeAnimatorController != null)
@@ -93,11 +79,9 @@ public class PlayerAnimatorBridge : MonoBehaviour
     {
         if (animator == null || !animator.enabled) return;
 
-        // Solo la locomoción usa Speed: en otros estados lo mantenemos a 0.
         float speed = state.CanMoveFreely ? controller.RealHorizontalSpeed : 0f;
         animator.SetFloat(SpeedHash, speed, speedDampTime, Time.deltaTime);
 
-        // IsGrounded con un pequeño retardo al salir del suelo.
         if (controller.IsGrounded) airTime = 0f;
         else airTime += Time.deltaTime;
 
@@ -107,29 +91,23 @@ public class PlayerAnimatorBridge : MonoBehaviour
 
     private void HandleJumped()
     {
-        // Al saltar, IsGrounded debe pasar a false inmediatamente.
         airTime = fallAnimationDelay;
         animator.ResetTrigger(JumpHash);
         animator.SetTrigger(JumpHash);
     }
 
-    // =====================================================================
-    //  API para otros scripts
-    // =====================================================================
-
+   
     public void SetAnimatorEnabled(bool value)
     {
         animator.enabled = value;
     }
 
-    // ---------- Cornisa ----------
 
     public void SetHanging(bool value)
     {
         if (Has(IsHangingHash, "IsHanging")) animator.SetBool(IsHangingHash, value);
     }
 
-    /// <summary>-1 = shimmy a la izquierda, 0 = quieto colgado, 1 = shimmy a la derecha.</summary>
     public void SetShimmy(float x)
     {
         if (Has(ShimmyXHash, "ShimmyX"))
@@ -143,7 +121,26 @@ public class PlayerAnimatorBridge : MonoBehaviour
         animator.SetTrigger(ClimbHash);
     }
 
-    // ---------- Tablet ----------
+
+    public bool CrossFadeToState(string stateName, float fadeSeconds)
+    {
+        if (animator == null || !animator.enabled) return false;
+
+        int hash = Animator.StringToHash(stateName);
+        if (!animator.HasState(0, hash))
+        {
+            if (warnedParams.Add(hash))
+            {
+                Debug.LogWarning($"[PlayerAnimatorBridge] No existe el estado '{stateName}' en la capa base del Animator. " +
+                                 "Comprueba que se llama exactamente así.", this);
+            }
+            return false;
+        }
+
+        animator.CrossFadeInFixedTime(hash, fadeSeconds, 0);
+        return true;
+    }
+
 
     public void TriggerPickUp()
     {
@@ -157,7 +154,6 @@ public class PlayerAnimatorBridge : MonoBehaviour
         if (Has(IsReadingHash, "IsReading")) animator.SetBool(IsReadingHash, value);
     }
 
-    /// <summary>Peso de la layer del tren superior (0 = solo manda la capa base).</summary>
     public void SetUpperBodyWeight(float weight)
     {
         if (upperBodyLayer < 0)
@@ -173,9 +169,6 @@ public class PlayerAnimatorBridge : MonoBehaviour
         animator.SetLayerWeight(upperBodyLayer, Mathf.Clamp01(weight));
     }
 
-    // ---------- Reinicio ----------
-
-    /// <summary>Deja a cero los parámetros de cornisa y tablet (para reinicios y ragdoll).</summary>
     public void ResetExtraParameters()
     {
         if (animator == null) return;
@@ -188,7 +181,6 @@ public class PlayerAnimatorBridge : MonoBehaviour
         if (upperBodyLayer >= 0) animator.SetLayerWeight(upperBodyLayer, 0f);
     }
 
-    // ---------- Utilidades ----------
 
     private bool Has(int hash, string paramName)
     {

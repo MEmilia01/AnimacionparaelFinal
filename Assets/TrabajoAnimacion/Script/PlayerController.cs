@@ -1,12 +1,7 @@
 using System;
 using UnityEngine;
 
-/// <summary>
-/// Movimiento del personaje con CharacterController:
-/// andar, correr, gravedad y salto de altura variable.
-/// Solo actúa cuando el estado es Grounded o Airborne; en el resto de
-/// estados (cornisa, tablet, ragdoll...) otros scripts toman el control.
-/// </summary>
+
 [RequireComponent(typeof(CharacterController))]
 [RequireComponent(typeof(PlayerStateMachine))]
 [RequireComponent(typeof(PlayerInputReader))]
@@ -18,11 +13,11 @@ public class PlayerController : MonoBehaviour
     [SerializeField] private float acceleration = 20f;
     [SerializeField] private float deceleration = 30f;
     [SerializeField, Range(0f, 1f)] private float airControl = 0.4f;
-    [SerializeField] private float rotationSpeed = 540f; // grados/segundo
+    [SerializeField] private float rotationSpeed = 540f; 
 
     [Header("Gravedad")]
     [SerializeField] private float gravity = -20f;
-    [SerializeField] private float groundedStickForce = -2f; // mantiene pegado al suelo
+    [SerializeField] private float groundedStickForce = -2f; 
     [SerializeField] private float maxFallSpeed = -40f;
 
     [Header("Salto variable")]
@@ -39,15 +34,11 @@ public class PlayerController : MonoBehaviour
     [Tooltip("Si se deja vacío usa la cámara con tag MainCamera.")]
     [SerializeField] private Transform cameraTransform;
 
-    // ---------- Estado público (lo leen el Animator Bridge y otros scripts) ----------
 
-    /// <summary>Velocidad horizontal REAL (m/s), medida del CharacterController.</summary>
     public float RealHorizontalSpeed { get; private set; }
 
-    /// <summary>Velocidad vertical que está aplicando el script.</summary>
     public float VerticalVelocity => verticalVelocity;
 
-    /// <summary>True si el estado actual es Grounded.</summary>
     public bool IsGrounded => state.Current == PlayerState.Grounded;
 
     public Vector2 MoveInput => moveInput;
@@ -59,7 +50,6 @@ public class PlayerController : MonoBehaviour
     public event Action OnJumped;
     public event Action OnLanded;
 
-    // ---------- Privado ----------
 
     private CharacterController controller;
     private PlayerStateMachine state;
@@ -73,8 +63,8 @@ public class PlayerController : MonoBehaviour
     private bool jumpPressed;
     private bool jumpHeld;
 
-    private bool isJumping;      // estamos en la fase de ascenso de un salto
-    private bool jumpCut;        // el jugador soltó el botón durante el ascenso
+    private bool isJumping;      
+    private bool jumpCut;        
     private float jumpHoldTimer;
 
     private void Awake()
@@ -89,7 +79,6 @@ public class PlayerController : MonoBehaviour
     {
         ReadInput();
 
-        // Si otro sistema controla al personaje, no hacemos nada.
         if (!controller.enabled || !state.CanMoveFreely)
         {
             RealHorizontalSpeed = 0f;
@@ -105,18 +94,15 @@ public class PlayerController : MonoBehaviour
         Vector3 motion = horizontalVelocity + Vector3.up * verticalVelocity;
         CollisionFlags flags = controller.Move(motion * dt);
 
-        // Golpe de cabeza: cortar el ascenso.
         if ((flags & CollisionFlags.Above) != 0 && verticalVelocity > 0f)
             verticalVelocity = 0f;
 
         SyncGroundState();
 
-        // Velocidad real: si choca contra una pared será ~0.
         Vector3 v = controller.velocity;
         RealHorizontalSpeed = new Vector3(v.x, 0f, v.z).magnitude;
     }
 
-    // ---------- Entrada (la lee PlayerInputReader) ----------
 
     private void ReadInput()
     {
@@ -126,11 +112,9 @@ public class PlayerController : MonoBehaviour
         jumpHeld = input.JumpHeld;
     }
 
-    // ---------- Salto ----------
 
     private void TryJump()
     {
-        // Solo se salta si el estado lo permite (suelo).
         if (!jumpPressed || !state.CanJump) return;
 
         verticalVelocity = jumpVelocity;
@@ -142,7 +126,6 @@ public class PlayerController : MonoBehaviour
         OnJumped?.Invoke();
     }
 
-    // ---------- Movimiento horizontal ----------
 
     private void UpdateHorizontal(float dt)
     {
@@ -159,7 +142,6 @@ public class PlayerController : MonoBehaviour
 
         horizontalVelocity = Vector3.MoveTowards(horizontalVelocity, target, rate * dt);
 
-        // Girar hacia la dirección de movimiento.
         if (desired.sqrMagnitude > 0.01f)
         {
             Quaternion look = Quaternion.LookRotation(desired, Vector3.up);
@@ -181,10 +163,9 @@ public class PlayerController : MonoBehaviour
             right = Vector3.Cross(Vector3.up, forward);
         }
 
-        return forward * moveInput.y + right * moveInput.x; // magnitud <= 1
+        return forward * moveInput.y + right * moveInput.x; 
     }
 
-    // ---------- Gravedad y salto variable ----------
 
     private void UpdateVertical(float dt)
     {
@@ -203,12 +184,12 @@ public class PlayerController : MonoBehaviour
 
             if (jumpCut)
             {
-                multiplier = releaseGravityMultiplier;      // salto corto
+                multiplier = releaseGravityMultiplier;      
             }
             else if (jumpHoldTimer < maxJumpHoldTime)
             {
                 jumpHoldTimer += dt;
-                multiplier = holdGravityMultiplier;         // sigue subiendo
+                multiplier = holdGravityMultiplier;         
             }
         }
         else
@@ -220,7 +201,6 @@ public class PlayerController : MonoBehaviour
         verticalVelocity = Mathf.Max(verticalVelocity, maxFallSpeed);
     }
 
-    // ---------- Suelo <-> aire ----------
 
     private void SyncGroundState()
     {
@@ -235,17 +215,11 @@ public class PlayerController : MonoBehaviour
         }
         else if (!grounded && state.Current == PlayerState.Grounded)
         {
-            // Salimos de un borde sin saltar.
             state.SetState(PlayerState.Airborne);
         }
     }
 
-    // ---------- API para otros scripts (cornisa, ragdoll, reinicio...) ----------
 
-    /// <summary>
-    /// Borra velocidades, entradas y flags de salto pendientes.
-    /// Llamar al devolver el control (soltar cornisa, terminar recuperación, reinicio).
-    /// </summary>
     public void ResetMotion()
     {
         horizontalVelocity = Vector3.zero;
@@ -263,14 +237,12 @@ public class PlayerController : MonoBehaviour
         if (input != null) input.ClearInput();
     }
 
-    /// <summary>Activa/desactiva el CharacterController limpiando el movimiento.</summary>
     public void SetControllerEnabled(bool enabled)
     {
         controller.enabled = enabled;
         ResetMotion();
     }
 
-    /// <summary>Coloca al personaje sin que el CharacterController lo bloquee.</summary>
     public void TeleportTo(Vector3 position, Quaternion rotation)
     {
         bool wasEnabled = controller.enabled;

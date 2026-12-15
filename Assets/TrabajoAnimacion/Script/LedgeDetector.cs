@@ -1,18 +1,7 @@
 using System;
 using UnityEngine;
 
-/// <summary>
-/// Detecta si el personaje, estando en el aire, tiene una cornisa al alcance de las manos.
-/// NO agarra nada: solo avisa (HasCandidate / Candidate / OnLedgeDetected).
-/// El agarre lo hará el LedgeController (siguiente script).
-///
-/// Una cornisa es "alcanzable" si se cumple todo esto:
-///   - El personaje está en estado Airborne y no está bloqueado (cooldown).
-///   - No está subiendo rápido (ya está cerca del punto más alto o cayendo).
-///   - Mira hacia la pared.
-///   - Sus manos están dentro del tramo, a poca distancia de la pared
-///     y a una altura cercana al borde.
-/// </summary>
+
 [RequireComponent(typeof(PlayerController))]
 [RequireComponent(typeof(PlayerStateMachine))]
 public class LedgeDetector : MonoBehaviour
@@ -35,24 +24,26 @@ public class LedgeDetector : MonoBehaviour
 
     [Header("Depuración")]
     [SerializeField] private bool logDetection = true;
+    [Tooltip("Mientras estás en el aire, escribe en la consola (cada 0.5 s) por qué NO se agarra a la cornisa más cercana.")]
+    [SerializeField] private bool logRejections = false;
 
-    /// <summary>True si este frame hay una cornisa agarrable.</summary>
     public bool HasCandidate { get; private set; }
     public LedgeHit Candidate { get; private set; }
 
-    /// <summary>Se lanza cada frame mientras haya una cornisa agarrable.</summary>
     public event Action<LedgeHit> OnLedgeDetected;
 
     private PlayerController controller;
     private PlayerStateMachine state;
     private float blockedUntil;
 
+    // Diagnóstico
+    private string lastReason;
+    private float closestRejectDistance;
+    private float nextRejectionLog;
+
     public bool IsBlocked => Time.time < blockedUntil;
 
-    /// <summary>
-    /// Impide detectar durante unos segundos. Llamar al soltarse de una cornisa
-    /// para no volver a agarrarse al instante.
-    /// </summary>
+  
     public void BlockFor(float seconds)
     {
         blockedUntil = Mathf.Max(blockedUntil, Time.time + seconds);
@@ -64,16 +55,31 @@ public class LedgeDetector : MonoBehaviour
         state = GetComponent<PlayerStateMachine>();
     }
 
-    // LateUpdate: el PlayerController ya movió al personaje en Update.
     private void LateUpdate()
     {
         bool hadCandidate = HasCandidate;
         HasCandidate = false;
 
-        if (!state.CanGrabLedge || IsBlocked) return;
-        if (controller.VerticalVelocity > maxRisingSpeed) return;
+        if (!state.CanGrabLedge) return;
 
-        if (!TryFindBestLedge(out LedgeHit hit)) return;
+        if (IsBlocked)
+        {
+            LogReason("Bloqueado por el cooldown tras soltarte o subir.");
+            return;
+        }
+
+        if (controller.VerticalVelocity > maxRisingSpeed)
+        {
+            LogReason($"Subes demasiado rápido ({controller.VerticalVelocity:F1} m/s, máximo {maxRisingSpeed:F1}). " +
+                      "Espera a estar cerca del punto más alto del salto.");
+            return;
+        }
+
+        if (!TryFindBestLedge(out LedgeHit hit))
+        {
+            LogReason(lastReason);
+            return;
+        }
 
         Candidate = hit;
         HasCandidate = true;
@@ -93,34 +99,67 @@ public class LedgeDetector : MonoBehaviour
         bool found = false;
         float bestScore = float.MaxValue;
 
+        lastReason = "No hay ningún Ledge activo en la escena (comprueba que el objeto y el componente Ledge están activados).";
+        closestRejectDistance = float.MaxValue;
+
         Vector3 hands = transform.position + Vector3.up * reachHeight;
         var ledges = Ledge.All;
 
         for (int i = 0; i < ledges.Count; i++)
         {
             Ledge ledge = ledges[i];
-            if (ledge == null || !ledge.GrabEnabled) continue;
+            if (ledge == null) continue;
 
-            // 1) Mirando hacia la pared (su forward es opuesto a la normal de la cornisa).
-            if (Vector3.Dot(transform.forward, -ledge.Normal) < minFacingDot) continue;
-
-            // 2) Manos dentro del tramo (con una pequeña tolerancia en los extremos).
             float rawT = ledge.ProjectT(hands);
-            if (rawT < -endTolerance || rawT > ledge.Length + endTolerance) continue;
+            float distToLedge = Vector3.Distance(hands, ledge.GetPoint(Mathf.Clamp(rawT, 0f, ledge.Length)));
+
+            if (!ledge.GrabEnabled)
+            {
+                Reject($"'{ledge.name}' tiene Grab Enabled desactivado.", distToLedge);
+                continue;
+            }
+
+            float facing = Vector3.Dot(transform.forward, -ledge.Normal);
+            if (facing < minFacingDot)
+            {
+                Reject($"'{ledge.name}': no miras hacia la pared (dot = {facing:F2}, mínimo {minFacingDot:F2}). " +
+                       "Si ya miras hacia la pared, la flecha cian del Ledge apunta hacia DENTRO de ella: gira el Ledge 180° en Y.",
+                       distToLedge);
+                continue;
+            }
+
+            if (rawT < -endTolerance || rawT > ledge.Length + endTolerance)
+            {
+                Reject($"'{ledge.name}': estás fuera del tramo (posición {rawT:F2} m, el tramo va de 0 a {ledge.Length:F1} m).",
+                       distToLedge);
+                continue;
+            }
 
             float t = ledge.ClampT(rawT);
             Vector3 grabPoint = ledge.GetPoint(t);
             Vector3 toHands = hands - grabPoint;
 
-            // 3) Delante de la pared y a poca distancia.
             float outward = Vector3.Dot(toHands, ledge.Normal);
-            if (outward < -0.1f || outward > maxDistanceFromWall) continue;
+            if (outward < -0.1f || outward > maxDistanceFromWall)
+            {
+                string hint = outward < -0.1f
+                    ? "Es negativa: la línea del Ledge queda DETRÁS de tus manos (está dentro de la pared o la flecha cian apunta al revés)."
+                    : "Es demasiado grande: acércate más a la pared o acerca el Ledge a su superficie.";
+                Reject($"'{ledge.name}': distancia a la pared = {outward:F2} m (debe estar entre -0.10 y {maxDistanceFromWall:F2}). {hint}",
+                       distToLedge);
+                continue;
+            }
 
-            // 4) A una altura cercana al borde.
             float vertical = toHands.y;
-            if (Mathf.Abs(vertical) > verticalTolerance) continue;
+            if (Mathf.Abs(vertical) > verticalTolerance)
+            {
+                string where = vertical > 0f ? "por ENCIMA" : "por DEBAJO";
+                Reject($"'{ledge.name}': tus manos están {where} del borde por {Mathf.Abs(vertical):F2} m " +
+                       $"(tolerancia {verticalTolerance:F2}). Ajusta la altura del Ledge o Reach Height.",
+                       distToLedge);
+                continue;
+            }
 
-            // Nos quedamos con la cornisa más cercana.
             float score = outward + Mathf.Abs(vertical);
             if (score < bestScore)
             {
@@ -133,19 +172,30 @@ public class LedgeDetector : MonoBehaviour
         return found;
     }
 
-    // ---------- Gizmos: selecciona Player para verlos ----------
+    private void Reject(string reason, float distance)
+    {
+        if (distance >= closestRejectDistance) return;
+        closestRejectDistance = distance;
+        lastReason = reason;
+    }
+
+    private void LogReason(string reason)
+    {
+        if (!logRejections || Time.time < nextRejectionLog) return;
+        nextRejectionLog = Time.time + 0.5f;
+        Debug.Log("[LedgeDetector] No se agarra: " + reason, this);
+    }
+
 
     private void OnDrawGizmosSelected()
     {
         Vector3 hands = transform.position + Vector3.up * reachHeight;
 
-        // Punto de las manos y radio de alcance
         Gizmos.color = new Color(0f, 1f, 1f, 0.9f);
         Gizmos.DrawWireSphere(hands, 0.1f);
         Gizmos.color = new Color(1f, 1f, 0f, 0.4f);
         Gizmos.DrawWireSphere(hands, maxDistanceFromWall);
 
-        // Línea verde hacia el punto de agarre detectado
         if (Application.isPlaying && HasCandidate)
         {
             Gizmos.color = Color.green;

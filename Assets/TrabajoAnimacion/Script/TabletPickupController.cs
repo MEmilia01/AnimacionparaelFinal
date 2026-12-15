@@ -2,23 +2,7 @@ using System;
 using System.Collections;
 using UnityEngine;
 
-/// <summary>
-/// Recogida y consulta de la tablet.
-///
-/// Flujo:
-///   1. Cerca de una tablet (y en el suelo) aparece un aviso. Al pulsar E:
-///      estado PickingUp, el personaje se gira hacia la tablet y se lanza la
-///      animación "Picking Up" en la layer del tren superior.
-///   2. A los 'grabDelay' segundos (cuando la mano toca la tablet) se acopla a la mano.
-///      Pasados 'stowDelay' más, se guarda en la espalda (socket de la espalda).
-///   3. Con la tablet encima: si el personaje está quieto 'idleTimeToRead' segundos,
-///      la saca a la mano y reproduce "Texting" en el tren superior.
-///      Al moverse, baja el peso de la layer y la guarda de nuevo en la espalda;
-///      las piernas siguen usando las animaciones de locomoción de la capa base.
-///
-/// Los tiempos son por reloj porque aún no hay eventos de animación: más adelante
-/// el AnimationEventReceiver puede sustituirlos.
-/// </summary>
+
 [RequireComponent(typeof(PlayerController))]
 [RequireComponent(typeof(PlayerStateMachine))]
 [RequireComponent(typeof(PlayerInputReader))]
@@ -60,26 +44,19 @@ public class TabletPickupController : MonoBehaviour
     [Header("Interfaz")]
     [SerializeField] private bool showPrompt = true;
 
-    // ---------- Estado público ----------
 
     public bool HasTablet { get; private set; }
     public bool IsReading { get; private set; }
     public bool IsBusy { get; private set; }
 
-    /// <summary>Tablet al alcance (null si no hay ninguna).</summary>
     public TabletInteractable NearbyTablet { get; private set; }
 
-    /// <summary>Tablet que se está recogiendo o que lleva el personaje.</summary>
     public TabletInteractable CarriedTablet { get; private set; }
 
-    /// <summary>Empieza la recogida.</summary>
     public event Action<TabletInteractable> OnPickupStarted;
-    /// <summary>La mano toca la tablet.</summary>
     public event Action<TabletInteractable> OnTabletGrabbed;
-    /// <summary>Termina la recogida y se devuelve el control.</summary>
     public event Action OnPickupFinished;
 
-    // ---------- Privado ----------
 
     private PlayerController controller;
     private PlayerStateMachine state;
@@ -112,11 +89,9 @@ public class TabletPickupController : MonoBehaviour
             else UpdateReading(dt);
         }
 
-        // Peso de la layer del tren superior, suavizado.
         layerWeight = Mathf.MoveTowards(layerWeight, targetWeight, layerBlendSpeed * dt);
         bridge.SetUpperBodyWeight(layerWeight);
 
-        // Guardar la tablet en la espalda cuando el brazo ya casi ha salido de la animación.
         if (pendingStow && layerWeight <= 0.5f)
         {
             pendingStow = false;
@@ -125,9 +100,7 @@ public class TabletPickupController : MonoBehaviour
         }
     }
 
-    // =====================================================================
-    //  Detección
-    // =====================================================================
+
 
     private void UpdateNearby()
     {
@@ -159,9 +132,7 @@ public class TabletPickupController : MonoBehaviour
         }
     }
 
-    // =====================================================================
-    //  Recogida
-    // =====================================================================
+
 
     private void TryStartPickup()
     {
@@ -190,7 +161,6 @@ public class TabletPickupController : MonoBehaviour
         bridge.TriggerPickUp();
         OnPickupStarted?.Invoke(tablet);
 
-        // Girarse hacia la tablet mientras empieza la animación.
         Quaternion startRot = transform.rotation;
         Vector3 dir = tablet.transform.position - transform.position;
         dir.y = 0f;
@@ -206,7 +176,6 @@ public class TabletPickupController : MonoBehaviour
         }
         transform.rotation = endRot;
 
-        // La mano toca la tablet: se acopla a la mano (o directamente a la espalda si no hay socket de mano).
         float used = grabDelay;
         if (handSocket != null)
         {
@@ -223,11 +192,9 @@ public class TabletPickupController : MonoBehaviour
 
         tablet.AttachTo(backSocket, backLocalPosition, backLocalEuler);
 
-        // Esperar a que termine la animación.
         float remaining = pickupDuration - used;
         if (remaining > 0f) yield return new WaitForSeconds(remaining);
 
-        // Devolver el control.
         targetWeight = 0f;
         HasTablet = true;
         idleTimer = 0f;
@@ -236,9 +203,7 @@ public class TabletPickupController : MonoBehaviour
         OnPickupFinished?.Invoke();
     }
 
-    // =====================================================================
-    //  Consulta cuando está quieto
-    // =====================================================================
+
 
     private void UpdateReading(float dt)
     {
@@ -275,14 +240,10 @@ public class TabletPickupController : MonoBehaviour
         IsReading = false;
         bridge.SetReading(false);
         targetWeight = 0f;
-        pendingStow = true;   // se guarda en la espalda cuando el peso baje
+        pendingStow = true;  
     }
 
-    // =====================================================================
-    //  Reinicio (para el DemoResetter)
-    // =====================================================================
 
-    /// <summary>Deja el sistema de la tablet como al empezar. No cambia el PlayerState.</summary>
     public void ResetState()
     {
         StopAllCoroutines();
@@ -301,9 +262,7 @@ public class TabletPickupController : MonoBehaviour
         CarriedTablet = null;
     }
 
-    // =====================================================================
-    //  Aviso en pantalla
-    // =====================================================================
+
 
     private void OnGUI()
     {

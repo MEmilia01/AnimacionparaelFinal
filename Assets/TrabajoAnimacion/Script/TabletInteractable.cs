@@ -1,21 +1,10 @@
 using System.Collections.Generic;
 using UnityEngine;
 
-/// <summary>
-/// La tablet que hay sobre la mesa. Se coloca en el propio objeto de la tablet (un cubo plano).
-///
-/// Se encarga de:
-///   - Tener dos configuraciones de altura (baja y alta) para probar la recogida.
-///   - Dar sus puntos de agarre (extremos izquierdo y derecho) calculados a partir
-///     del tamaño real del collider, así siguen siendo correctos si cambia su escala.
-///   - Acoplarse a un hueso (espalda o mano) y volver a la mesa.
-///
-/// No sabe nada del personaje: el TabletPickupController es quien la usa.
-/// </summary>
+
 [RequireComponent(typeof(BoxCollider))]
 public class TabletInteractable : MonoBehaviour
 {
-    // Registro de tablets de la escena (sin colliders ni físicas para detectarlas).
     private static readonly List<TabletInteractable> all = new List<TabletInteractable>();
     public static IReadOnlyList<TabletInteractable> All => all;
 
@@ -35,17 +24,14 @@ public class TabletInteractable : MonoBehaviour
     [Tooltip("Altura máxima de la tablet respecto a los pies del jugador para poder alcanzarla (m).")]
     [SerializeField] private float maxReachHeight = 2.0f;
 
-    // ---------- Estado público ----------
 
     public bool IsPickedUp { get; private set; }
     public bool IsHigh { get; private set; }
     public float InteractRadius => interactRadius;
     public float MaxReachHeight => maxReachHeight;
 
-    /// <summary>Centro de la tablet en el mundo.</summary>
     public Vector3 Center => transform.TransformPoint(Box.center);
 
-    /// <summary>Tamaño real (en el mundo) de la tablet.</summary>
     public Vector3 WorldSize
     {
         get
@@ -58,13 +44,10 @@ public class TabletInteractable : MonoBehaviour
         }
     }
 
-    /// <summary>Punto de agarre del borde izquierdo (eje X local negativo).</summary>
     public Vector3 LeftGripPoint => GripPoint(-1f);
 
-    /// <summary>Punto de agarre del borde derecho (eje X local positivo).</summary>
     public Vector3 RightGripPoint => GripPoint(1f);
 
-    // ---------- Privado ----------
 
     private BoxCollider box;
     private BoxCollider Box => box != null ? box : (box = GetComponent<BoxCollider>());
@@ -75,7 +58,6 @@ public class TabletInteractable : MonoBehaviour
 
     private void Awake()
     {
-        // La tablet no debe bloquear al CharacterController.
         Box.isTrigger = true;
 
         originalParent = transform.parent;
@@ -102,9 +84,7 @@ public class TabletInteractable : MonoBehaviour
             ToggleHeight();
     }
 
-    // =====================================================================
-    //  Alturas
-    // =====================================================================
+
 
     public void SetHigh(bool high)
     {
@@ -121,13 +101,7 @@ public class TabletInteractable : MonoBehaviour
         transform.SetPositionAndRotation(slot.position, slot.rotation);
     }
 
-    // =====================================================================
-    //  Acoplar a un hueso / volver a la mesa 
-    // =====================================================================
 
-    /// <summary>
-    /// Pone la tablet como hija de un socket (espalda o mano) conservando su tamaño real.
-    /// </summary>
     public void AttachTo(Transform socket, Vector3 localPosition, Vector3 localEuler)
     {
         if (!IsPickedUp)
@@ -138,7 +112,6 @@ public class TabletInteractable : MonoBehaviour
 
         transform.SetParent(socket, false);
 
-        // Compensar la escala del padre para que la tablet no cambie de tamaño.
         Vector3 p = socket.lossyScale;
         transform.localScale = new Vector3(
             SafeDivide(worldScaleWhileFree.x, p.x),
@@ -149,7 +122,6 @@ public class TabletInteractable : MonoBehaviour
         transform.localRotation = Quaternion.Euler(localEuler);
     }
 
-    /// <summary>Devuelve la tablet a la mesa (en la altura actual). Útil para reiniciar la demo.</summary>
     public void ResetTablet()
     {
         transform.SetParent(originalParent, true);
@@ -160,9 +132,7 @@ public class TabletInteractable : MonoBehaviour
         ApplySlot();
     }
 
-    // =====================================================================
-    //  Utilidades
-    // =====================================================================
+
 
     private Vector3 GripPoint(float side)
     {
@@ -175,21 +145,17 @@ public class TabletInteractable : MonoBehaviour
         return Mathf.Abs(b) < 1e-5f ? a : a / b;
     }
 
-    // ---------- Gizmos ----------
 
     private void OnDrawGizmosSelected()
     {
-        // Configuraciones de altura
         Gizmos.color = Color.cyan;
         DrawSlot(lowSlot);
         DrawSlot(highSlot);
 
-        // Puntos de agarre
         Gizmos.color = Color.green;
         Gizmos.DrawWireSphere(LeftGripPoint, 0.03f);
         Gizmos.DrawWireSphere(RightGripPoint, 0.03f);
 
-        // Radio de interacción
         Gizmos.color = new Color(1f, 1f, 0f, 0.35f);
         Gizmos.DrawWireSphere(transform.position, interactRadius);
     }
