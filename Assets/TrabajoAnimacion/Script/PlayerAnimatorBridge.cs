@@ -39,7 +39,6 @@ public class PlayerAnimatorBridge : MonoBehaviour
     private readonly HashSet<int> availableParams = new HashSet<int>();
     private readonly HashSet<int> warnedParams = new HashSet<int>();
     private int upperBodyLayer = -1;
-    private bool warnedLayer;
 
     public Animator Animator => animator;
 
@@ -62,6 +61,7 @@ public class PlayerAnimatorBridge : MonoBehaviour
                 availableParams.Add(p.nameHash);
 
             upperBodyLayer = animator.GetLayerIndex(upperBodyLayerName);
+            ReportMissingSetup();
         }
     }
 
@@ -82,7 +82,11 @@ public class PlayerAnimatorBridge : MonoBehaviour
         float speed = state.CanMoveFreely ? controller.RealHorizontalSpeed : 0f;
         animator.SetFloat(SpeedHash, speed, speedDampTime, Time.deltaTime);
 
-        if (controller.IsGrounded) airTime = 0f;
+        bool onGround = controller.IsGrounded
+                        || state.Current == PlayerState.PickingUp
+                        || state.Current == PlayerState.Recovering;
+
+        if (onGround) airTime = 0f;
         else airTime += Time.deltaTime;
 
         animator.SetBool(IsGroundedHash, airTime < fallAnimationDelay);
@@ -96,7 +100,7 @@ public class PlayerAnimatorBridge : MonoBehaviour
         animator.SetTrigger(JumpHash);
     }
 
-   
+
     public void SetAnimatorEnabled(bool value)
     {
         animator.enabled = value;
@@ -120,7 +124,6 @@ public class PlayerAnimatorBridge : MonoBehaviour
         animator.ResetTrigger(ClimbHash);
         animator.SetTrigger(ClimbHash);
     }
-
 
     public bool CrossFadeToState(string stateName, float fadeSeconds)
     {
@@ -156,18 +159,11 @@ public class PlayerAnimatorBridge : MonoBehaviour
 
     public void SetUpperBodyWeight(float weight)
     {
-        if (upperBodyLayer < 0)
-        {
-            if (!warnedLayer)
-            {
-                warnedLayer = true;
-                Debug.LogWarning($"[PlayerAnimatorBridge] No existe la layer '{upperBodyLayerName}' en el Animator.", this);
-            }
-            return;
-        }
+        if (upperBodyLayer < 0) return;   // ya se avisó en ReportMissingSetup()
 
         animator.SetLayerWeight(upperBodyLayer, Mathf.Clamp01(weight));
     }
+
 
     public void ResetExtraParameters()
     {
@@ -181,15 +177,31 @@ public class PlayerAnimatorBridge : MonoBehaviour
         if (upperBodyLayer >= 0) animator.SetLayerWeight(upperBodyLayer, 0f);
     }
 
+    private void ReportMissingSetup()
+    {
+        var missing = new List<string>();
+
+        string[] expected = { "IsHanging", "ShimmyX", "Climb", "PickUp", "IsReading" };
+        foreach (string paramName in expected)
+        {
+            if (!availableParams.Contains(Animator.StringToHash(paramName)))
+                missing.Add("parámetro '" + paramName + "'");
+        }
+
+        if (upperBodyLayer < 0)
+            missing.Add("layer '" + upperBodyLayerName + "'");
+
+        if (missing.Count > 0)
+        {
+            Debug.LogWarning("[PlayerAnimatorBridge] Al Animator Controller le falta: " + string.Join(", ", missing) +
+                             ". Las animaciones que dependen de eso no se reproducirán. " +
+                             "(Es el único aviso: no se repite.)", this);
+        }
+    }
+
 
     private bool Has(int hash, string paramName)
     {
-        if (availableParams.Contains(hash)) return true;
-
-        if (warnedParams.Add(hash))
-        {
-            Debug.LogWarning($"[PlayerAnimatorBridge] Falta el parámetro '{paramName}' en el Animator Controller.", this);
-        }
-        return false;
+        return availableParams.Contains(hash);
     }
 }
