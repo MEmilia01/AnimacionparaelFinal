@@ -97,6 +97,34 @@ public class TabletPickupController : MonoBehaviour
         input = GetComponent<PlayerInputReader>();
         bridge = GetComponent<PlayerAnimatorBridge>();
         eventReceiver = GetComponentInChildren<AnimationEventReceiver>(true);
+        ValidateSockets();
+    }
+
+    private void ValidateSockets()
+    {
+        Animator anim = GetComponentInChildren<Animator>(true);
+        if (anim == null || !anim.isHuman) return;
+
+        Transform spine = anim.GetBoneTransform(HumanBodyBones.Spine);
+        if (backSocket != null && spine != null && !backSocket.IsChildOf(spine))
+        {
+            string parentName = backSocket.parent != null ? backSocket.parent.name : "nada";
+            Debug.LogWarning($"[TabletPickupController] El Back Socket no cuelga del torso. Ahora cuelga de '{parentName}'. " +
+                             "Arrástralo a 'mixamorig:Spine2' (o Spine1/Spine).", this);
+        }
+
+        if (handSocket != null)
+        {
+            Transform leftHand = anim.GetBoneTransform(HumanBodyBones.LeftHand);
+            Transform rightHand = anim.GetBoneTransform(HumanBodyBones.RightHand);
+
+            if (handSocket.parent != leftHand && handSocket.parent != rightHand)
+            {
+                string parentName = handSocket.parent != null ? handSocket.parent.name : "nada";
+                Debug.LogWarning($"[TabletPickupController] El Hand Socket debe colgar DIRECTAMENTE del hueso de la mano " +
+                                 $"(LeftHand o RightHand), pero cuelga de '{parentName}'.", this);
+            }
+        }
     }
 
     private void OnEnable()
@@ -260,7 +288,6 @@ public class TabletPickupController : MonoBehaviour
             if (remaining > 0f) yield return new WaitForSeconds(remaining);
         }
 
-        // Devolver el control.
         targetWeight = 0f;
         HasTablet = true;
         idleTimer = 0f;

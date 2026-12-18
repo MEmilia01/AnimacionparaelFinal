@@ -1,7 +1,6 @@
 using System.Collections.Generic;
 using UnityEngine;
 
-
 [RequireComponent(typeof(BoxCollider))]
 public class TabletInteractable : MonoBehaviour
 {
@@ -23,6 +22,11 @@ public class TabletInteractable : MonoBehaviour
     [SerializeField] private float interactRadius = 1.4f;
     [Tooltip("Altura máxima de la tablet respecto a los pies del jugador para poder alcanzarla (m).")]
     [SerializeField] private float maxReachHeight = 2.0f;
+
+    [Header("Tamaño")]
+    [Tooltip("Ajusta el BoxCollider (que da el tamaño y los puntos de agarre) al mesh del objeto. " +
+             "Útil para primitivas como la cápsula.")]
+    [SerializeField] private bool autoFitBoxToMesh = true;
 
 
     public bool IsPickedUp { get; private set; }
@@ -52,13 +56,22 @@ public class TabletInteractable : MonoBehaviour
     private BoxCollider box;
     private BoxCollider Box => box != null ? box : (box = GetComponent<BoxCollider>());
 
+    private Collider[] allColliders;
     private Transform originalParent;
     private Vector3 originalLocalScale;
     private Vector3 worldScaleWhileFree;
 
     private void Awake()
     {
-        Box.isTrigger = true;
+        MeshFilter meshFilter = GetComponent<MeshFilter>();
+        if (autoFitBoxToMesh && meshFilter != null && meshFilter.sharedMesh != null)
+        {
+            Box.center = meshFilter.sharedMesh.bounds.center;
+            Box.size = meshFilter.sharedMesh.bounds.size;
+        }
+
+        allColliders = GetComponents<Collider>();
+        foreach (Collider c in allColliders) c.isTrigger = true;
 
         originalParent = transform.parent;
         originalLocalScale = transform.localScale;
@@ -85,7 +98,6 @@ public class TabletInteractable : MonoBehaviour
     }
 
 
-
     public void SetHigh(bool high)
     {
         IsHigh = high;
@@ -101,14 +113,13 @@ public class TabletInteractable : MonoBehaviour
         transform.SetPositionAndRotation(slot.position, slot.rotation);
     }
 
-
     public void AttachTo(Transform socket, Vector3 localPosition, Vector3 localEuler)
     {
         if (!IsPickedUp)
             worldScaleWhileFree = transform.lossyScale;
 
         IsPickedUp = true;
-        Box.enabled = false;
+        SetCollidersEnabled(false);
 
         transform.SetParent(socket, false);
 
@@ -128,16 +139,22 @@ public class TabletInteractable : MonoBehaviour
         transform.localScale = originalLocalScale;
 
         IsPickedUp = false;
-        Box.enabled = true;
+        SetCollidersEnabled(true);
         ApplySlot();
     }
-
 
 
     private Vector3 GripPoint(float side)
     {
         Vector3 local = Box.center + new Vector3(side * Box.size.x * 0.5f, 0f, 0f);
         return transform.TransformPoint(local);
+    }
+
+    private void SetCollidersEnabled(bool value)
+    {
+        if (allColliders == null) return;
+        foreach (Collider c in allColliders)
+            if (c != null) c.enabled = value;
     }
 
     private static float SafeDivide(float a, float b)
@@ -152,6 +169,7 @@ public class TabletInteractable : MonoBehaviour
         DrawSlot(lowSlot);
         DrawSlot(highSlot);
 
+        // Puntos de agarre
         Gizmos.color = Color.green;
         Gizmos.DrawWireSphere(LeftGripPoint, 0.03f);
         Gizmos.DrawWireSphere(RightGripPoint, 0.03f);

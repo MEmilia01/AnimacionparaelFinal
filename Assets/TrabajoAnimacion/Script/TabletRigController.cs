@@ -73,7 +73,50 @@ public class TabletRigController : MonoBehaviour
                              ". Lo que falte no se animará.", this);
         }
 
+        ValidateRig();
+
         ApplyWeights(0f, 0f);
+    }
+
+    private void ValidateRig()
+    {
+        CheckTwoBone(leftHandIK, "LeftHandIK");
+        CheckTwoBone(rightHandIK, "RightHandIK");
+
+        if (headAim != null && headLookTarget != null)
+        {
+            Transform constrained = headAim.data.constrainedObject;
+            if (constrained != null && headLookTarget.IsChildOf(constrained))
+            {
+                Debug.LogWarning($"[TabletRigController] '{headLookTarget.name}' cuelga del hueso '{constrained.name}', " +
+                                 "que es el que gira. Cuélgalo del objeto 'Rig'.", this);
+            }
+        }
+    }
+
+    private void CheckTwoBone(TwoBoneIKConstraint ik, string label)
+    {
+        if (ik == null) return;
+
+        Transform root = ik.data.root;
+        Transform target = ik.data.target;
+        Transform hint = ik.data.hint;
+
+        if (target == null)
+        {
+            Debug.LogWarning($"[TabletRigController] {label} no tiene Target asignado.", this);
+        }
+        else if (root != null && target.IsChildOf(root))
+        {
+            Debug.LogWarning($"[TabletRigController] El Target '{target.name}' de {label} cuelga del brazo '{root.name}'. " +
+                             $"Arrástralo a '{ik.name}' (dentro del Rig), no a un hueso.", this);
+        }
+
+        if (hint != null && root != null && hint.IsChildOf(root))
+        {
+            Debug.LogWarning($"[TabletRigController] El Hint '{hint.name}' de {label} cuelga del brazo '{root.name}'. " +
+                             $"Arrástralo a '{ik.name}' (dentro del Rig), no a un hueso.", this);
+        }
     }
 
     private void OnEnable()
