@@ -11,7 +11,7 @@ public class TabletPickupController : MonoBehaviour
     [Header("Sockets (objetos vacíos hijos de huesos del Model)")]
     [Tooltip("Hijo del hueso Spine2/Chest, colocado en la espalda.")]
     [SerializeField] private Transform backSocket;
-    [Tooltip("Hijo de la mano (LeftHand o RightHand). Opcional pero recomendado.")]
+    [Tooltip("Hijo de la mano derecha (RightHand). Aquí va la tablet al cogerla y al consultarla.")]
     [SerializeField] private Transform handSocket;
 
     [Header("Offsets de acoplado (normalmente 0 si el socket ya está bien colocado)")]
@@ -20,15 +20,21 @@ public class TabletPickupController : MonoBehaviour
     [SerializeField] private Vector3 handLocalPosition = Vector3.zero;
     [SerializeField] private Vector3 handLocalEuler = Vector3.zero;
 
-    [Header("Recogida (segundos)")]
+    [Header("Recogida con IK (segundos)")]
     [Tooltip("Tiempo que tarda en girarse hacia la tablet.")]
-    [SerializeField] private float turnDuration = 0.25f;
-    [Tooltip("Segundos desde que empieza 'Picking Up' hasta que la mano toca la tablet.")]
-    [SerializeField] private float grabDelay = 1.0f;
-    [Tooltip("Segundos entre el agarre y guardarla en la espalda.")]
-    [SerializeField] private float stowDelay = 0.8f;
-    [Tooltip("Duración total de la recogida (igual a la duración del clip 'Picking Up').")]
-    [SerializeField] private float pickupDuration = 2.5f;
+    [SerializeField] private float turnDuration = 0.4f;
+    [Tooltip("Tiempo que tardan las manos en llegar a la tablet.")]
+    [SerializeField] private float reachDuration = 0.9f;
+    [Tooltip("Tiempo extra máximo de espera a que las manos lleguen de verdad antes de agarrar igualmente.")]
+    [SerializeField] private float reachGrace = 0.6f;
+    [Tooltip("Lo que tarda la tablet en pasar de la mesa al socket de la mano.")]
+    [SerializeField] private float grabBlendTime = 0.2f;
+    [Tooltip("Pausa con la tablet ya en la mano antes de llevarla a la espalda.")]
+    [SerializeField] private float holdTime = 0.2f;
+    [Tooltip("Tiempo que tarda la mano en llevar la tablet hasta la espalda.")]
+    [SerializeField] private float stowReachTime = 0.7f;
+    [Tooltip("Lo que tarda la tablet en pasar de la mano al socket de la espalda (ajuste final).")]
+    [SerializeField] private float stowBlendTime = 0.15f;
     [Tooltip("Velocidad máxima (m/s) a la que se puede iniciar la recogida.")]
     [SerializeField] private float maxSpeedToPickup = 0.5f;
 
@@ -37,14 +43,7 @@ public class TabletPickupController : MonoBehaviour
              "así los brazos llegan. 0 = no se mueve.")]
     [SerializeField] private float standDistance = 0.7f;
     [Tooltip("Velocidad (m/s) con la que se acerca a la tablet.")]
-    [SerializeField] private float approachSpeed = 1.5f;
-
-    [Header("Eventos de animación (opcional)")]
-    [Tooltip("Si está activado y hay un AnimationEventReceiver en el Model, el agarre, el guardado y el final " +
-             "vienen de eventos de los clips en vez de por tiempo.")]
-    [SerializeField] private bool useAnimationEvents = false;
-    [Tooltip("Tiempo máximo (s) de espera a cada evento antes de continuar por tiempo, por si falta en el clip.")]
-    [SerializeField] private float eventTimeout = 4f;
+    [SerializeField] private float approachSpeed = 1.0f;
 
     [Header("Consulta")]
     [Tooltip("Segundos quieto antes de sacar la tablet.")]
@@ -53,6 +52,8 @@ public class TabletPickupController : MonoBehaviour
     [SerializeField] private float stillSpeedThreshold = 0.1f;
     [Tooltip("Velocidad a la que sube y baja el peso de la layer (peso por segundo).")]
     [SerializeField] private float layerBlendSpeed = 5f;
+    [Tooltip("Lo que tarda la tablet en pasar entre la espalda y la mano al consultar.")]
+    [SerializeField] private float readBlendTime = 0.25f;
 
     [Header("Interfaz")]
     [SerializeField] private bool showPrompt = true;
@@ -62,22 +63,23 @@ public class TabletPickupController : MonoBehaviour
     public bool IsReading { get; private set; }
     public bool IsBusy { get; private set; }
 
-    public float GrabDelay => grabDelay;
+    public float ReachDuration => reachDuration;
+    public float StowReachTime => stowReachTime;
 
     public TabletInteractable NearbyTablet { get; private set; }
-
     public TabletInteractable CarriedTablet { get; private set; }
 
-    public event Action<TabletInteractable> OnPickupStarted;
-    public event Action<TabletInteractable> OnTabletGrabbed;
-    public event Action OnPickupFinished;
+    public event Action<TabletInteractable> OnPickupStarted;   // empieza a extender las manos
+    public event Action<TabletInteractable> OnTabletGrabbed;   // la tablet pasa a la mano
+    public event Action<TabletInteractable> OnStowStarted;     // la mano la lleva a la espalda
+    public event Action OnPickupFinished;                       // terminado (o abortado)
 
 
     private PlayerController controller;
     private PlayerStateMachine state;
     private PlayerInputReader input;
     private PlayerAnimatorBridge bridge;
-    private AnimationEventReceiver eventReceiver;
+    private TabletRigController rig;
 
     private float layerWeight;
     private float targetWeight;
@@ -86,18 +88,28 @@ public class TabletPickupController : MonoBehaviour
     private bool grabbedYet;
     private GUIStyle promptStyle;
 
-    private bool evGrab;
-    private bool evStow;
-    private bool evEnd;
-
     private void Awake()
     {
         controller = GetComponent<PlayerController>();
         state = GetComponent<PlayerStateMachine>();
         input = GetComponent<PlayerInputReader>();
         bridge = GetComponent<PlayerAnimatorBridge>();
-        eventReceiver = GetComponentInChildren<AnimationEventReceiver>(true);
+        rig = GetComponent<TabletRigController>();
         ValidateSockets();
+    }
+
+    /// <summary>Pose (mundo) que debe tener la tablet cuando está guardada en la espalda.</summary>
+    public void GetBackPose(out Vector3 position, out Quaternion rotation)
+    {
+        if (backSocket == null)
+        {
+            position = transform.position;
+            rotation = transform.rotation;
+            return;
+        }
+
+        position = backSocket.TransformPoint(backLocalPosition);
+        rotation = backSocket.rotation * Quaternion.Euler(backLocalEuler);
     }
 
     private void ValidateSockets()
@@ -115,37 +127,16 @@ public class TabletPickupController : MonoBehaviour
 
         if (handSocket != null)
         {
-            Transform leftHand = anim.GetBoneTransform(HumanBodyBones.LeftHand);
             Transform rightHand = anim.GetBoneTransform(HumanBodyBones.RightHand);
 
-            if (handSocket.parent != leftHand && handSocket.parent != rightHand)
+            if (handSocket.parent != rightHand)
             {
                 string parentName = handSocket.parent != null ? handSocket.parent.name : "nada";
-                Debug.LogWarning($"[TabletPickupController] El Hand Socket debe colgar DIRECTAMENTE del hueso de la mano " +
-                                 $"(LeftHand o RightHand), pero cuelga de '{parentName}'.", this);
+                Debug.LogWarning($"[TabletPickupController] El Hand Socket debe colgar DIRECTAMENTE de la mano derecha " +
+                                 $"(RightHand), pero cuelga de '{parentName}'.", this);
             }
         }
     }
-
-    private void OnEnable()
-    {
-        if (eventReceiver == null) return;
-        eventReceiver.TabletGrab += HandleEventGrab;
-        eventReceiver.TabletStow += HandleEventStow;
-        eventReceiver.PickupEnd += HandleEventEnd;
-    }
-
-    private void OnDisable()
-    {
-        if (eventReceiver == null) return;
-        eventReceiver.TabletGrab -= HandleEventGrab;
-        eventReceiver.TabletStow -= HandleEventStow;
-        eventReceiver.PickupEnd -= HandleEventEnd;
-    }
-
-    private void HandleEventGrab() { evGrab = true; }
-    private void HandleEventStow() { evStow = true; }
-    private void HandleEventEnd() { evEnd = true; }
 
     private void Update()
     {
@@ -166,7 +157,7 @@ public class TabletPickupController : MonoBehaviour
         {
             pendingStow = false;
             if (CarriedTablet != null)
-                CarriedTablet.AttachTo(backSocket, backLocalPosition, backLocalEuler);
+                CarriedTablet.AttachToSmooth(backSocket, backLocalPosition, backLocalEuler, readBlendTime);
         }
     }
 
@@ -222,15 +213,11 @@ public class TabletPickupController : MonoBehaviour
         IsBusy = true;
         CarriedTablet = tablet;
         grabbedYet = false;
-        evGrab = evStow = evEnd = false;
-
-        bool useEvents = useAnimationEvents && eventReceiver != null;
 
         state.SetState(PlayerState.PickingUp);
         controller.ResetMotion();
 
-        targetWeight = 1f;
-        bridge.TriggerPickUp();
+        // Sin clip: solo IK. El rig empieza a extender las manos.
         OnPickupStarted?.Invoke(tablet);
 
         Quaternion startRot = transform.rotation;
@@ -238,9 +225,9 @@ public class TabletPickupController : MonoBehaviour
         dir.y = 0f;
         Quaternion endRot = dir.sqrMagnitude > 0.0001f ? Quaternion.LookRotation(dir.normalized) : startRot;
 
-        float grabWait = useEvents ? eventTimeout : grabDelay;
+        // 1) Giro + acercamiento + manos hacia la tablet
         float elapsed = 0f;
-        while (elapsed < grabWait && !(useEvents && evGrab))
+        while (true)
         {
             float dt = Time.deltaTime;
             elapsed += dt;
@@ -249,46 +236,37 @@ public class TabletPickupController : MonoBehaviour
                 transform.rotation = Quaternion.Slerp(startRot, endRot, Mathf.SmoothStep(0f, 1f, elapsed / turnDuration));
 
             ApproachTablet(tablet, dt);
+
+            bool timeUp = elapsed >= reachDuration;
+            bool reached = rig == null || rig.HandsReached;
+            if (timeUp && (reached || elapsed >= reachDuration + reachGrace)) break;
+
             yield return null;
         }
         transform.rotation = endRot;
 
-        float used = useEvents ? 0f : grabDelay;
+        // 2) Agarre: la tablet pasa a la MANO (conserva su pose para no dar salto)
         grabbedYet = true;
 
         if (handSocket != null)
         {
-            tablet.AttachTo(handSocket, handLocalPosition, handLocalEuler);
+            tablet.AttachToSmooth(handSocket, handLocalPosition, handLocalEuler, grabBlendTime);
             OnTabletGrabbed?.Invoke(tablet);
+            yield return new WaitForSeconds(grabBlendTime + holdTime);
 
-            if (useEvents)
-            {
-                yield return StartCoroutine(WaitForFlag(() => evStow, eventTimeout));
-            }
-            else
-            {
-                yield return new WaitForSeconds(stowDelay);
-                used += stowDelay;
-            }
+            // 3) La mano lleva la tablet hasta la espalda
+            OnStowStarted?.Invoke(tablet);
+            yield return new WaitForSeconds(stowReachTime);
         }
         else
         {
             OnTabletGrabbed?.Invoke(tablet);
         }
 
-        tablet.AttachTo(backSocket, backLocalPosition, backLocalEuler);
+        // 4) Solo ahora pasa al socket de la espalda (ajuste final mínimo)
+        tablet.AttachToSmooth(backSocket, backLocalPosition, backLocalEuler, stowBlendTime);
+        yield return new WaitForSeconds(stowBlendTime);
 
-        if (useEvents)
-        {
-            yield return StartCoroutine(WaitForFlag(() => evEnd, eventTimeout));
-        }
-        else
-        {
-            float remaining = pickupDuration - used;
-            if (remaining > 0f) yield return new WaitForSeconds(remaining);
-        }
-
-        targetWeight = 0f;
         HasTablet = true;
         idleTimer = 0f;
         IsBusy = false;
@@ -309,16 +287,6 @@ public class TabletPickupController : MonoBehaviour
         controller.Controller.Move(toTablet.normalized * step);
     }
 
-    private IEnumerator WaitForFlag(Func<bool> flag, float timeout)
-    {
-        float waited = 0f;
-        while (!flag() && waited < timeout)
-        {
-            waited += Time.deltaTime;
-            yield return null;
-        }
-    }
-
     public void AbortPickup()
     {
         if (!IsBusy) return;
@@ -337,6 +305,8 @@ public class TabletPickupController : MonoBehaviour
         {
             CarriedTablet = null;
         }
+
+        OnPickupFinished?.Invoke();   // el rig suelta las manos suavemente
     }
 
 
@@ -364,7 +334,7 @@ public class TabletPickupController : MonoBehaviour
         pendingStow = false;
 
         if (handSocket != null && CarriedTablet != null)
-            CarriedTablet.AttachTo(handSocket, handLocalPosition, handLocalEuler);
+            CarriedTablet.AttachToSmooth(handSocket, handLocalPosition, handLocalEuler, readBlendTime);
 
         bridge.SetReading(true);
         targetWeight = 1f;
@@ -390,7 +360,6 @@ public class TabletPickupController : MonoBehaviour
         idleTimer = 0f;
         targetWeight = 0f;
         layerWeight = 0f;
-        evGrab = evStow = evEnd = false;
 
         bridge.ResetExtraParameters();
 
@@ -416,7 +385,7 @@ public class TabletPickupController : MonoBehaviour
             Vector3.one);
 
         Gizmos.color = color;
-        Gizmos.DrawWireCube(Vector3.zero, new Vector3(0.3f, 0.02f, 0.2f));   // tamaño aproximado de la tablet
+        Gizmos.DrawWireCube(Vector3.zero, new Vector3(0.3f, 0.02f, 0.2f));
         Gizmos.matrix = previous;
     }
 

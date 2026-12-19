@@ -22,10 +22,12 @@ public class TabletRigController : MonoBehaviour
     [SerializeField] private Vector3 leftHandEuler = Vector3.zero;
     [Tooltip("Rotación extra (grados) de la mano derecha respecto a la tablet.")]
     [SerializeField] private Vector3 rightHandEuler = Vector3.zero;
-    [Tooltip("Peso de las manos durante el acercamiento. Eje X: 0 = empieza la recogida, 1 = momento del agarre.")]
+    [Tooltip("Peso de las manos durante el acercamiento. Eje X: 0 = empieza la recogida, 1 = llegada a la tablet.")]
     [SerializeField] private AnimationCurve reachCurve = AnimationCurve.EaseInOut(0f, 0f, 1f, 1f);
-    [Tooltip("Segundos que tardan las manos en soltar el IK tras agarrar la tablet.")]
+    [Tooltip("Segundos que tardan las manos en soltar el IK (mano izquierda tras agarrar, ambas al terminar).")]
     [SerializeField] private float releaseTime = 0.35f;
+    [Tooltip("Distancia (m) a la que la mano debe estar de su objetivo para considerar que ha llegado.")]
+    [SerializeField] private float reachTolerance = 0.08f;
 
     [Header("Mirada de la cabeza")]
     [Tooltip("Peso al consultar la tablet (Texting).")]
@@ -40,7 +42,7 @@ public class TabletRigController : MonoBehaviour
     [Tooltip("Rapidez con la que el objetivo de la mirada sigue a la tablet.")]
     [SerializeField] private float lookTargetSmooth = 12f;
 
-    private enum HandPhase { None, Reaching, Releasing }
+    private enum HandPhase { None, Reaching, Carrying, Stowing, Releasing }
 
     private TabletPickupController pickup;
     private PlayerStateMachine state;
@@ -48,9 +50,21 @@ public class TabletRigController : MonoBehaviour
     private HandPhase handPhase = HandPhase.None;
     private TabletInteractable reachTablet;
     private float handTimer;
-    private float handWeight;
-    private float releaseStartWeight;
+    private float leftWeight;
+    private float rightWeight;
+    private float releaseLeftStart;
+    private float releaseRightStart;
+    private Vector3 stowFromPos;
+    private Quaternion stowFromRot;
     private float headWeight;
+    private bool aIsPlayerLeft;
+
+    /// <summary>True cuando ambas manos han llegado a los bordes de la tablet.</summary>
+    public bool HandsReached =>
+        handPhase == HandPhase.Reaching
+        && leftWeight >= 0.99f && rightWeight >= 0.99f
+        && TipClose(leftHandIK, leftHandTarget)
+        && TipClose(rightHandIK, rightHandTarget);
 
     private void Awake()
     {
@@ -123,6 +137,7 @@ public class TabletRigController : MonoBehaviour
     {
         pickup.OnPickupStarted += HandlePickupStarted;
         pickup.OnTabletGrabbed += HandleTabletGrabbed;
+        pickup.OnStowStarted += HandleStowStarted;
         pickup.OnPickupFinished += HandlePickupFinished;
     }
 
@@ -130,6 +145,7 @@ public class TabletRigController : MonoBehaviour
     {
         pickup.OnPickupStarted -= HandlePickupStarted;
         pickup.OnTabletGrabbed -= HandleTabletGrabbed;
+        pickup.OnStowStarted -= HandleStowStarted;
         pickup.OnPickupFinished -= HandlePickupFinished;
     }
 
@@ -146,19 +162,37 @@ public class TabletRigController : MonoBehaviour
         reachTablet = tablet;
         handPhase = HandPhase.Reaching;
         handTimer = 0f;
+        leftWeight = 0f;
+        rightWeight = 0f;
     }
 
+    // La tablet ya está en la mano derecha: la izquierda se suelta, la derecha se queda con ella.
     private void HandleTabletGrabbed(TabletInteractable tablet)
+    {
+        handPhase = HandPhase.Carrying;
+        handTimer = 0f;
+    }
+
+    private void HandleStowStarted(TabletInteractable tablet)
+    {
+        handPhase = HandPhase.Stowing;
+        handTimer = 0f;
+
+        if (rightHandTarget != null)
+            rightHandTarget.GetPositionAndRotation(out stowFromPos, out stowFromRot);
+
+        Vector3 dir = tablet.transform.position - transform.position; dir.y = 0f;
+        Vector3 finalRight = dir.sqrMagnitude > 0.0001f ? Quaternion.LookRotation(dir) * Vector3.right : transform.right;
+        aIsPlayerLeft = Vector3.Dot(tablet.RightGripPoint - tablet.LeftGripPoint, finalRight) > 0f;
+
+    }
+
+private void HandlePickupFinished()
     {
         handPhase = HandPhase.Releasing;
         handTimer = 0f;
-        releaseStartWeight = handWeight;
-    }
-
-    private void HandlePickupFinished()
-    {
-        handPhase = HandPhase.None;
-        handWeight = 0f;
+        releaseLeftStart = leftWeight;
+        releaseRightStart = rightWeight;
     }
 
 
@@ -167,27 +201,52 @@ public class TabletRigController : MonoBehaviour
         switch (handPhase)
         {
             case HandPhase.Reaching:
+                {
+                    handTimer += dt;
+                    float duration = Mathf.Max(0.05f, pickup.ReachDuration);
+                    float w = Mathf.Clamp01(reachCurve.Evaluate(Mathf.Clamp01(handTimer / duration)));
+                    leftWeight = w;
+                    rightWeight = w;
+                    if (reachTablet != null) PlaceHandTargets(reachTablet);
+                    break;
+                }
+
+            case HandPhase.Carrying:
                 handTimer += dt;
-                float reachDuration = Mathf.Max(0.05f, pickup.GrabDelay);
-                handWeight = Mathf.Clamp01(reachCurve.Evaluate(Mathf.Clamp01(handTimer / reachDuration)));
+                leftWeight = Mathf.MoveTowards(leftWeight, 0f, dt / Mathf.Max(0.05f, releaseTime));
+                // rightWeight se mantiene y el target de la derecha se queda quieto
                 break;
+
+            case HandPhase.Stowing:
+                {
+                    handTimer += dt;
+                    float k = Mathf.SmoothStep(0f, 1f, Mathf.Clamp01(handTimer / Mathf.Max(0.05f, pickup.StowReachTime)));
+                    PlaceStowTarget(k);
+                    leftWeight = Mathf.MoveTowards(leftWeight, 0f, dt / Mathf.Max(0.05f, releaseTime));
+                    break;
+                }
 
             case HandPhase.Releasing:
-                handTimer += dt;
-                float k = Mathf.Clamp01(handTimer / Mathf.Max(0.05f, releaseTime));
-                handWeight = Mathf.Lerp(releaseStartWeight, 0f, Mathf.SmoothStep(0f, 1f, k));
-                if (k >= 1f) handPhase = HandPhase.None;
-                break;
+                {
+                    handTimer += dt;
+                    float r = Mathf.SmoothStep(0f, 1f, Mathf.Clamp01(handTimer / Mathf.Max(0.05f, releaseTime)));
+                    leftWeight = Mathf.Lerp(releaseLeftStart, 0f, r);
+                    rightWeight = Mathf.Lerp(releaseRightStart, 0f, r);
+                    if (r >= 1f)
+                    {
+                        handPhase = HandPhase.None;
+                        reachTablet = null;
+                    }
+                    break;
+                }
 
             default:
-                handWeight = 0f;
+                leftWeight = 0f;
+                rightWeight = 0f;
                 break;
         }
 
-        if (handPhase != HandPhase.None && reachTablet != null)
-            PlaceHandTargets(reachTablet);
-
-        ApplyHandWeights(handWeight);
+        ApplyHandWeights(leftWeight, rightWeight);
     }
 
     private void PlaceHandTargets(TabletInteractable tablet)
@@ -213,10 +272,45 @@ public class TabletRigController : MonoBehaviour
         rightHandTarget.SetPositionAndRotation(rightPoint, baseRot * Quaternion.Euler(rightHandEuler));
     }
 
-    private void ApplyHandWeights(float w)
+    // Calcula dónde debe estar la mano para que la TABLET (que va pegada a ella) quede en la pose
+    // de la espalda. Así no hay salto al pasarla al socket de la espalda.
+    private void PlaceStowTarget(float k)
     {
-        if (leftHandIK != null) leftHandIK.weight = w;
-        if (rightHandIK != null) rightHandIK.weight = w;
+        if (rightHandTarget == null || reachTablet == null) return;
+
+        pickup.GetBackPose(out Vector3 backPos, out Quaternion backRot);
+
+        Transform tip = rightHandIK != null ? rightHandIK.data.tip : null;
+        Vector3 toPos = backPos;
+        Quaternion toRot = backRot;
+
+        if (tip != null)
+        {
+            Quaternion invTip = Quaternion.Inverse(tip.rotation);
+            Vector3 tabletInHandPos = invTip * (reachTablet.transform.position - tip.position);
+            Quaternion tabletInHandRot = invTip * reachTablet.transform.rotation;
+
+            toRot = backRot * Quaternion.Inverse(tabletInHandRot);
+            toPos = backPos - toRot * tabletInHandPos;
+        }
+
+        rightHandTarget.SetPositionAndRotation(
+            Vector3.Lerp(stowFromPos, toPos, k),
+            Quaternion.Slerp(stowFromRot, toRot, k));
+    }
+
+    private bool TipClose(TwoBoneIKConstraint ik, Transform target)
+    {
+        if (ik == null || target == null) return true;
+        Transform tip = ik.data.tip;
+        if (tip == null) return true;
+        return (tip.position - target.position).sqrMagnitude <= reachTolerance * reachTolerance;
+    }
+
+    private void ApplyHandWeights(float left, float right)
+    {
+        if (leftHandIK != null) leftHandIK.weight = left;
+        if (rightHandIK != null) rightHandIK.weight = right;
     }
 
 
@@ -263,15 +357,17 @@ public class TabletRigController : MonoBehaviour
 
     private void ApplyWeights(float hands, float head)
     {
-        ApplyHandWeights(hands);
+        ApplyHandWeights(hands, hands);
         if (headAim != null) headAim.weight = head;
     }
 
     public void ResetRig()
     {
         handPhase = HandPhase.None;
-        handWeight = 0f;
+        leftWeight = 0f;
+        rightWeight = 0f;
         headWeight = 0f;
+        reachTablet = null;
         ApplyWeights(0f, 0f);
     }
 

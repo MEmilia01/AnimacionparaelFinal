@@ -1,3 +1,4 @@
+using System.Collections;
 using System.Collections.Generic;
 using UnityEngine;
 
@@ -60,6 +61,7 @@ public class TabletInteractable : MonoBehaviour
     private Transform originalParent;
     private Vector3 originalLocalScale;
     private Vector3 worldScaleWhileFree;
+    private Coroutine smoothRoutine;
 
     private void Awake()
     {
@@ -113,8 +115,11 @@ public class TabletInteractable : MonoBehaviour
         transform.SetPositionAndRotation(slot.position, slot.rotation);
     }
 
+    /// <summary>Acopla al socket de golpe (teletransporte).</summary>
     public void AttachTo(Transform socket, Vector3 localPosition, Vector3 localEuler)
     {
+        CancelSmooth();
+
         if (!IsPickedUp)
             worldScaleWhileFree = transform.lossyScale;
 
@@ -133,8 +138,60 @@ public class TabletInteractable : MonoBehaviour
         transform.localRotation = Quaternion.Euler(localEuler);
     }
 
+    /// <summary>
+    /// Acopla al socket conservando la posición y rotación actuales en el mundo y las lleva
+    /// suavemente a la pose local indicada. Evita el salto al pasar mesa -> mano -> espalda.
+    /// </summary>
+    public void AttachToSmooth(Transform socket, Vector3 localPosition, Vector3 localEuler, float duration)
+    {
+        if (duration <= 0.001f)
+        {
+            AttachTo(socket, localPosition, localEuler);
+            return;
+        }
+
+        Vector3 startPos = transform.position;
+        Quaternion startRot = transform.rotation;
+
+        AttachTo(socket, localPosition, localEuler);        // coloca padre y escala
+        transform.SetPositionAndRotation(startPos, startRot); // vuelve a donde estaba en el mundo
+
+        smoothRoutine = StartCoroutine(SmoothToLocal(localPosition, Quaternion.Euler(localEuler), duration));
+    }
+
+    private IEnumerator SmoothToLocal(Vector3 targetPos, Quaternion targetRot, float duration)
+    {
+        Vector3 p0 = transform.localPosition;
+        Quaternion r0 = transform.localRotation;
+        float t = 0f;
+
+        while (t < 1f)
+        {
+            t += Time.deltaTime / duration;
+            float k = Mathf.SmoothStep(0f, 1f, Mathf.Clamp01(t));
+            transform.localPosition = Vector3.Lerp(p0, targetPos, k);
+            transform.localRotation = Quaternion.Slerp(r0, targetRot, k);
+            yield return null;
+        }
+
+        transform.localPosition = targetPos;
+        transform.localRotation = targetRot;
+        smoothRoutine = null;
+    }
+
+    private void CancelSmooth()
+    {
+        if (smoothRoutine != null)
+        {
+            StopCoroutine(smoothRoutine);
+            smoothRoutine = null;
+        }
+    }
+
     public void ResetTablet()
     {
+        CancelSmooth();
+
         transform.SetParent(originalParent, true);
         transform.localScale = originalLocalScale;
 
