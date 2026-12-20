@@ -115,7 +115,6 @@ public class TabletInteractable : MonoBehaviour
         transform.SetPositionAndRotation(slot.position, slot.rotation);
     }
 
-    /// <summary>Acopla al socket de golpe (teletransporte).</summary>
     public void AttachTo(Transform socket, Vector3 localPosition, Vector3 localEuler)
     {
         CancelSmooth();
@@ -138,10 +137,6 @@ public class TabletInteractable : MonoBehaviour
         transform.localRotation = Quaternion.Euler(localEuler);
     }
 
-    /// <summary>
-    /// Acopla al socket conservando la posición y rotación actuales en el mundo y las lleva
-    /// suavemente a la pose local indicada. Evita el salto al pasar mesa -> mano -> espalda.
-    /// </summary>
     public void AttachToSmooth(Transform socket, Vector3 localPosition, Vector3 localEuler, float duration)
     {
         if (duration <= 0.001f)
